@@ -1,94 +1,117 @@
-"""Shortest Path Blitz — fastest Dijkstra solver.
+#!/usr/bin/env python3
+"""Shortest Path Blitz solver.
 
-Reads the single case file in /input, writes answers to /output/<id>.out.
-One Dijkstra run per distinct query source, stopping as soon as every
-target asked from that source is settled; repeated (source, target) pairs
-are answered from a cache. Exact integers throughout (no floats).
+Reads the single case file from /input/<id>.in and writes answers to
+/output/<id>.out.  For each query (s, t) the answer is the least total
+weight of a directed path from s to t, or -1 when t is unreachable;
+s == t answers 0.  All weights are exact integers (never floats).
+
+Approach: one Dijkstra run (binary heap) per distinct query source,
+stopping as soon as every target asked from that source has been
+settled, with answers cached per (source, target) pair so repeated
+queries cost nothing.  Distances live in one reusable array with a
+stamp array, so starting a new source costs O(1) instead of O(N).
 """
+
+import heapq
 import os
 import sys
-from heapq import heappop, heappush
 
-INF = 1 << 62
+INF = float("inf")  # only used as a sentinel for "unreached" stamps
 
 
-def main():
-    in_dir = "/input"
-    out_dir = "/output"
-    names = os.listdir(in_dir)
-    in_path = os.path.join(in_dir, names[0])
-    case_id = names[0][:-3] if names[0].endswith(".in") else names[0]
+def solve(data):
+    nums = list(map(int, data.split()))
+    it = iter(nums)
+    n = next(it)
+    m = next(it)
+    q = next(it)
+
+    adj = [[] for _ in range(n)]
+    for _ in range(m):
+        u = next(it)
+        v = next(it)
+        w = next(it)
+        adj[u].append((v, w))
+
+    # Group queries by source; keep each query's output position.
+    by_src = {}
+    for qi in range(q):
+        s = next(it)
+        t = next(it)
+        lst = by_src.get(s)
+        if lst is None:
+            by_src[s] = [(qi, t)]
+        else:
+            lst.append((qi, t))
+
+    answers = [-1] * q
+
+    # Reusable distance array + stamp array: dist[x] is valid only when
+    # stamp[x] == run_id.  Avoids an O(N) reset for every source.
+    dist = [0] * n
+    stamp = [0] * n
+    run_id = 0
+
+    heappush = heapq.heappush
+    heappop = heapq.heappop
+
+    for s, qlist in by_src.items():
+        # Targets still unanswered from this source (s == t is 0 at once).
+        pending = {}
+        for qi, t in qlist:
+            if t == s:
+                answers[qi] = 0
+            else:
+                pending.setdefault(t, []).append(qi)
+        if not pending:
+            continue
+
+        run_id += 1
+        dist[s] = 0
+        stamp[s] = run_id
+        heap = [(0, s)]
+        remaining = len(pending)
+
+        while heap and remaining:
+            d, u = heappop(heap)
+            if stamp[u] != run_id or d != dist[u]:
+                continue  # stale heap entry
+            if u in pending:
+                for qi in pending.pop(u):
+                    answers[qi] = d
+                remaining -= 1
+                if not remaining:
+                    break
+            for v, w in adj[u]:
+                nd = d + w
+                if stamp[v] != run_id or nd < dist[v]:
+                    dist[v] = nd
+                    stamp[v] = run_id
+                    heappush(heap, (nd, v))
+
+    return "\n".join(map(str, answers)) + "\n"
+
+
+def main(argv):
+    if len(argv) >= 3:
+        in_path, out_path = argv[1], argv[2]
+    else:
+        # Grading layout: exactly one case file in /input.
+        names = os.listdir("/input")
+        names = [x for x in names if x.endswith(".in")]
+        names.sort()
+        in_name = names[0]
+        in_path = os.path.join("/input", in_name)
+        out_path = os.path.join("/output", in_name[:-3] + ".out")
+        os.makedirs("/output", exist_ok=True)
+
     with open(in_path, "rb") as f:
         data = f.read()
-    nums = list(map(int, data.split()))
-    n, m, q = nums[0], nums[1], nums[2]
-    # adjacency: adj[u] = list of (v, w)
-    adj = [[] for _ in range(n)]
-    idx = 3
-    for _ in range(m):
-        u = nums[idx]; v = nums[idx + 1]; w = nums[idx + 2]
-        idx += 3
-        adj[u].append((v, w))
-    # queries grouped by source; per source, target -> [query indices]
-    by_source = {}
-    answers = [None] * q
-    for qi in range(q):
-        s = nums[idx]; t = nums[idx + 1]
-        idx += 2
-        if s == t:
-            answers[qi] = 0
-            continue
-        per = by_source.get(s)
-        if per is None:
-            by_source[s] = {t: [qi]}
-        else:
-            lst = per.get(t)
-            if lst is None:
-                per[t] = [qi]
-            else:
-                lst.append(qi)
-    if m == 0:
-        # No edges: every non-trivial query is unreachable.
-        for per in by_source.values():
-            for lst in per.values():
-                for qi in lst:
-                    answers[qi] = -1
-    else:
-        for s, per in by_source.items():
-            remaining = len(per)
-            dist = [INF] * n
-            dist[s] = 0
-            heap = [(0, s)]
-            push = heappush
-            pop = heappop
-            while heap and remaining:
-                d, u = pop(heap)
-                if d != dist[u]:
-                    continue
-                lst = per.get(u)
-                if lst is not None:
-                    for qi in lst:
-                        answers[qi] = d
-                    remaining -= 1
-                    if not remaining:
-                        break
-                    del per[u]
-                du = d
-                for v, w in adj[u]:
-                    nd = du + w
-                    if nd < dist[v]:
-                        dist[v] = nd
-                        push(heap, (nd, v))
-            if remaining:
-                for lst in per.values():
-                    for qi in lst:
-                        answers[qi] = -1
-    os.makedirs(out_dir, exist_ok=True)
-    out_path = os.path.join(out_dir, case_id + ".out")
+    out = solve(data)
     with open(out_path, "w") as f:
-        f.write("\n".join(str(a) for a in answers))
-        f.write("\n")
+        f.write(out)
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv)
